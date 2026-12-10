@@ -28,6 +28,18 @@ Fichiers :
 
 Après une modification du code, recompiler puis cliquer **Réinstaller / mettre à jour**.
 
+## Interface
+
+Lancée sans argument. 5 pages :
+
+- **Écrans** : disposition réelle des écrans (position et résolution Windows), état allumé / veille / éteint lu en DDC/CI, bouton *Identifier* (grand numéro affiché 3 s sur chaque écran), tests ON/OFF, automatisation et méthode d'extinction de l'écran sélectionné, écrans hors ligne.
+- **Séquences** : ce que fait le service au démarrage et à l'arrêt, écran par écran, plus les réglages de détection et de délai.
+- **Home Assistant** : URL, webhook, tentatives, tests, aperçu de la requête et automatisation YAML à copier.
+- **Service** : installation, état, démarrage rapide de Windows, fichiers.
+- **Journal** : contenu de `log.txt`, actualisé en direct.
+
+Les modifications ne sont écrites qu'à l'enregistrement (barre en bas, ou `Ctrl+S`) ; *Annuler* revient à la dernière configuration enregistrée.
+
 ## Ligne de commande
 
 ```

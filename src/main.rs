@@ -16,6 +16,8 @@
 mod config;
 mod ddc;
 mod gui;
+mod identify;
+mod ui;
 mod ha;
 mod log;
 mod service;

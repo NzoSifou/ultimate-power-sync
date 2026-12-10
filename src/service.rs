@@ -110,7 +110,7 @@ fn run_service(args: Vec<OsString>) -> windows_service::Result<()> {
     if skip_boot {
         log("Service démarré manuellement (pas d'allumage).");
     } else {
-        log("Service démarré (boot) : allumage des écrans.");
+        log("Service démarré (boot)");
         std::thread::spawn(|| perform(Action::On, "boot"));
     }
 
@@ -370,24 +370,25 @@ pub fn uninstall() -> Result<(), String> {
     Ok(())
 }
 
-/// État du service pour l'interface (ne nécessite pas d'élévation).
-pub fn status_text() -> String {
-    let Ok(manager) = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT) else {
-        return "inconnu".into();
-    };
-    match manager.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS) {
-        Err(_) => "non installé".into(),
-        Ok(s) => match s.query_status().map(|s| s.current_state) {
-            Ok(ServiceState::Running) => "installé, en cours d'exécution".into(),
-            Ok(ServiceState::Stopped) => "installé, arrêté".into(),
-            Ok(other) => format!("installé ({other:?})"),
-            Err(e) => format!("erreur : {e}"),
-        },
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SvcState {
+    NotInstalled,
+    Running,
+    Stopped,
+    Other,
 }
 
-pub fn is_installed() -> bool {
-    ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .and_then(|m| m.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS))
-        .is_ok()
+/// État du service pour l'interface (ne nécessite pas d'élévation).
+pub fn status() -> SvcState {
+    let Ok(manager) = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT) else {
+        return SvcState::Other;
+    };
+    match manager.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS) {
+        Err(_) => SvcState::NotInstalled,
+        Ok(s) => match s.query_status().map(|s| s.current_state) {
+            Ok(ServiceState::Running) => SvcState::Running,
+            Ok(ServiceState::Stopped) => SvcState::Stopped,
+            _ => SvcState::Other,
+        },
+    }
 }

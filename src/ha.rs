@@ -46,7 +46,7 @@ pub fn send(ha: &HomeAssistant, action: Action, source: &str, per_try: Duration,
         match send_once(ha, action, source, per_try) {
             Ok(()) => {
                 log(&format!(
-                    "Home Assistant notifié ({} / {source}), essai {attempt}/{attempts}, {} ms",
+                    "Home Assistant : « {} » envoyé (source {source}), essai {attempt}/{attempts}, {} ms",
                     action.as_str(),
                     t0.elapsed().as_millis()
                 ));
@@ -55,7 +55,10 @@ pub fn send(ha: &HomeAssistant, action: Action, source: &str, per_try: Duration,
             Err(e) if attempt == attempts => {
                 log(&format!("Home Assistant injoignable après {attempts} essai(s), abandon : {e}"));
             }
-            Err(_) => std::thread::sleep(interval),
+            Err(_) => {
+                log("Home Assistant : réseau indisponible, nouvel essai…");
+                std::thread::sleep(interval)
+            }
         }
     }
     false

@@ -20,7 +20,7 @@ pub fn config_path() -> PathBuf {
     data_dir().join("config.toml")
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub home_assistant: HomeAssistant,
@@ -28,7 +28,7 @@ pub struct Config {
     pub monitors: Vec<MonitorConfig>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HomeAssistant {
     pub enabled: bool,
@@ -37,7 +37,7 @@ pub struct HomeAssistant {
     pub webhook_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
     /// Réagir aussi à la mise en veille / reprise (et donc au « démarrage rapide »).
@@ -52,7 +52,7 @@ pub struct Options {
     pub webhook_retry_interval_s: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MonitorConfig {
     /// Identifiant matériel stable (instance PnP de l'écran).
@@ -167,9 +167,17 @@ impl OffMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            OffMode::Standard => "Standard : 5",
-            OffMode::FourThenFive => "Compatibilité 1 : 4 puis 5",
-            OffMode::FourOnly => "Compatibilité 2 : 4 seul",
+            OffMode::Standard => "Extinction (5)",
+            OffMode::FourThenFive => "Veille (4), puis extinction (5)",
+            OffMode::FourOnly => "Veille (4) uniquement",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            OffMode::Standard => "Recommandé. Coupe l'écran entièrement.",
+            OffMode::FourThenFive => "Pour les écrans qui ignorent l'extinction directe.",
+            OffMode::FourOnly => "Pour les écrans que l'extinction (5) bloque.",
         }
     }
 

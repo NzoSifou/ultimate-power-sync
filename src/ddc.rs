@@ -11,7 +11,7 @@ use windows::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_TARGET_DEVICE_NAME, DestroyPhysicalMonitors, DisplayConfigGetDeviceInfo,
     GetDisplayConfigBufferSizes, GetNumberOfPhysicalMonitorsFromHMONITOR,
-    GetPhysicalMonitorsFromHMONITOR, PHYSICAL_MONITOR, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, PHYSICAL_MONITOR, QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
     SetVCPFeature,
 };
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, LPARAM, RECT};
@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Gdi::{
     DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors,
     GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
-use windows::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
+use windows::Win32::UI::WindowsAndMessaging::{EDD_GET_DEVICE_INTERFACE_NAME, MONITORINFOF_PRIMARY};
 use windows::core::{BOOL, PCWSTR};
 
 use crate::config::{Action, Config};
@@ -31,6 +31,9 @@ const VCP_POWER: u8 = 0xD6;
 pub struct DetectedMonitor {
     pub id: String,
     pub name: String,
+    /// Position et taille dans le bureau Windows (pixels physiques).
+    pub rect: [i32; 4],
+    pub primary: bool,
     handle: usize, // HANDLE n'est pas Send : on le stocke en entier.
 }
 
@@ -130,6 +133,9 @@ pub fn enumerate() -> MonitorSet {
                 continue;
             }
             let device = info.szDevice; // ex. \\.\DISPLAY1
+            let rc = info.monitorInfo.rcMonitor;
+            let rect = [rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top];
+            let primary = info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0;
 
             // Écrans (enfants) actifs rattachés à cette sortie, dans l'ordre.
             let mut children: Vec<(String, String)> = Vec::new();
@@ -176,7 +182,7 @@ pub fn enumerate() -> MonitorSet {
                     .or_else(|| Some(wstr(&desc)).filter(|s| !s.is_empty()))
                     .or_else(|| Some(devstring).filter(|s| !s.is_empty()))
                     .unwrap_or_else(|| "Écran".into());
-                set.monitors.push(DetectedMonitor { id, name, handle: hphys.0 as usize });
+                set.monitors.push(DetectedMonitor { id, name, rect, primary, handle: hphys.0 as usize });
             }
             set.raw.push(arr);
         }
@@ -226,10 +232,10 @@ fn apply_targets(set: &MonitorSet, targets: &[(usize, Vec<u32>)], delay: Duratio
             s.spawn(move || {
                 let t0 = Instant::now();
                 match send(m.handle, values, delay) {
-                    Ok(()) => log(&format!("  {} ({}) : {:?} OK en {} ms", m.name, m.id, values, t0.elapsed().as_millis())),
+                    Ok(()) => log(&format!("{} : {} OK ({} ms) {:?}", m.name, action_word(values), t0.elapsed().as_millis(), values)),
                     Err(e) => {
                         failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        log(&format!("  {} ({}) : {e}", m.name, m.id));
+                        log(&format!("{} : {e}", m.name));
                     }
                 }
             });
@@ -264,8 +270,14 @@ pub fn run_action(cfg: &Config, action: Action, wait: bool, only_flag: bool) -> 
     let mut remaining: Vec<&crate::config::MonitorConfig> = wanted;
     let mut failures = 0;
 
+    let t_detect = Instant::now();
+    let mut first = true;
     loop {
         let set = enumerate();
+        if first {
+            log(&format!("{} écran(s) détecté(s) en {} ms", set.monitors.len(), t_detect.elapsed().as_millis()));
+            first = false;
+        }
         let mut targets = Vec::new();
         let mut still_missing = Vec::new();
         for mc in remaining {
@@ -286,7 +298,7 @@ pub fn run_action(cfg: &Config, action: Action, wait: bool, only_flag: bool) -> 
     }
 
     for mc in &remaining {
-        log(&format!("  {} ({}) : écran non détecté", mc.name, mc.id));
+        log(&format!("{} : non détecté, ignoré", mc.name));
     }
     failures + remaining.len()
 }
@@ -302,7 +314,60 @@ pub fn test_single(cfg_monitor: &crate::config::MonitorConfig, action: Action, d
     send(m.handle, &sequence(cfg_monitor, action), Duration::from_millis(delay_ms))
 }
 
-/// Liste (id, nom) des écrans présents, pour l'interface.
+fn action_word(values: &[u32]) -> &'static str {
+    if values.first() == Some(&1) { "on" } else { "off" }
+}
+
+/// Liste (id, nom) des écrans présents.
 pub fn list() -> Vec<(String, String)> {
     enumerate().monitors.iter().map(|m| (m.id.clone(), m.name.clone())).collect()
+}
+
+/// Écran présent, pour l'interface.
+#[derive(Clone, Debug)]
+pub struct MonitorInfo {
+    pub id: String,
+    pub name: String,
+    pub rect: [i32; 4],
+    pub primary: bool,
+}
+
+pub fn list_info() -> Vec<MonitorInfo> {
+    enumerate()
+        .monitors
+        .iter()
+        .map(|m| MonitorInfo { id: m.id.clone(), name: m.name.clone(), rect: m.rect, primary: m.primary })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerState {
+    On,
+    Standby,
+    Off,
+}
+
+/// Lit l'état d'alimentation (VCP 0xD6) de chaque écran présent, en parallèle.
+/// Un écran qui ne répond pas est absent du résultat.
+pub fn read_power_states() -> HashMap<String, PowerState> {
+    let set = enumerate();
+    let out = std::sync::Mutex::new(HashMap::new());
+    std::thread::scope(|s| {
+        for m in &set.monitors {
+            let out = &out;
+            s.spawn(move || {
+                let (mut cur, mut max) = (0u32, 0u32);
+                let ok = unsafe { GetVCPFeatureAndVCPFeatureReply(HANDLE(m.handle as *mut _), VCP_POWER, None, &mut cur, Some(&mut max)) } != 0;
+                if ok {
+                    let st = match cur {
+                        1 => PowerState::On,
+                        2 | 3 | 4 => PowerState::Standby,
+                        _ => PowerState::Off,
+                    };
+                    out.lock().unwrap().insert(m.id.clone(), st);
+                }
+            });
+        }
+    });
+    out.into_inner().unwrap()
 }

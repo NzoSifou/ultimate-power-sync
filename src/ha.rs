@@ -34,27 +34,29 @@ pub fn send_once(ha: &HomeAssistant, action: Action, source: &str, timeout: Dura
         .map_err(|e| e.to_string())
 }
 
-/// Réessaie jusqu'à `retry_for` (utile au boot quand le réseau n'est pas prêt).
-pub fn send(ha: &HomeAssistant, action: Action, source: &str, per_try: Duration, retry_for: Duration) -> bool {
+/// Envoie le webhook avec au plus `attempts` essais, espacés de `interval`
+/// (utile au boot quand le réseau n'est pas encore prêt).
+pub fn send(ha: &HomeAssistant, action: Action, source: &str, per_try: Duration, attempts: u32, interval: Duration) -> bool {
     if !ha.enabled || ha.url.trim().is_empty() || ha.webhook_id.trim().is_empty() {
         return true;
     }
-    let deadline = Instant::now() + retry_for;
-    let mut attempt = 0;
-    loop {
-        attempt += 1;
+    let attempts = attempts.max(1);
+    let t0 = Instant::now();
+    for attempt in 1..=attempts {
         match send_once(ha, action, source, per_try) {
             Ok(()) => {
-                log(&format!("Home Assistant notifié ({} / {source}), essai {attempt}", action.as_str()));
+                log(&format!(
+                    "Home Assistant notifié ({} / {source}), essai {attempt}/{attempts}, {} ms",
+                    action.as_str(),
+                    t0.elapsed().as_millis()
+                ));
                 return true;
             }
-            Err(e) => {
-                if Instant::now() >= deadline {
-                    log(&format!("Home Assistant injoignable après {attempt} essai(s) : {e}"));
-                    return false;
-                }
-                std::thread::sleep(Duration::from_millis(1000));
+            Err(e) if attempt == attempts => {
+                log(&format!("Home Assistant injoignable après {attempts} essai(s), abandon : {e}"));
             }
+            Err(_) => std::thread::sleep(interval),
         }
     }
+    false
 }

@@ -66,7 +66,7 @@ fn main() {
         let t0 = Instant::now();
         let ha_cfg = cfg.home_assistant.clone();
         let ha = (!has("--no-ha")).then(|| {
-            std::thread::spawn(move || ha::send(&ha_cfg, action, "manual", Duration::from_secs(3), Duration::ZERO))
+            std::thread::spawn(move || ha::send(&ha_cfg, action, "manual", Duration::from_secs(3), 1, Duration::ZERO))
         });
         let failures = ddc::run_action(&cfg, action, false, !has("--all"));
         if let Some(h) = ha {

@@ -41,6 +41,19 @@ ultimate-power-sync.exe --install      installe le service (admin)
 ultimate-power-sync.exe --uninstall    désinstalle le service (admin)
 ```
 
+## Options
+
+| Option | Rôle |
+|---|---|
+| Délai entre deux commandes (ms) | Pause entre le `4` et le `5` du mode compatibilité, pour un même écran. |
+| Attente max. des écrans au boot (s) | Au boot, les écrans peuvent apparaître après le lancement du service. On les cherche toutes les 250 ms, au plus pendant cette durée. Dès qu'ils sont tous trouvés, on n'attend plus. |
+| Webhook à l'allumage : nombre d'essais max. | Au-delà, on abandonne (HA éteint, réseau absent…). |
+| Webhook : pause entre deux essais (s) | Chaque essai a en plus un délai d'expiration de 3 s. |
+
+À l'arrêt, le webhook est tenté 2 fois au plus (1 fois en veille) pour ne pas retarder Windows.
+
+La configuration est relue à chaque événement : une valeur enregistrée est prise en compte sans réinstaller le service.
+
 ## Valeurs DDC/CI (VCP 0xD6)
 
 | Valeur | Effet |

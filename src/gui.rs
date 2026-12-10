@@ -245,11 +245,17 @@ impl App {
             ui.label("Délai entre deux commandes (ms)");
             changed |= ui.add(egui::DragValue::new(&mut o.command_delay_ms).range(0..=2000)).changed();
             ui.end_row();
-            ui.label("Attente max. des écrans au boot (s)");
+            ui.label("Attente max. des écrans au boot (s)")
+                .on_hover_text("Au démarrage, la carte graphique peut détecter les écrans quelques secondes après le lancement du service. \
+On réessaie toutes les 250 ms jusqu'à les trouver, au plus pendant cette durée. Dès que tous sont trouvés, on n'attend plus.");
             changed |= ui.add(egui::DragValue::new(&mut o.wait_monitors_s).range(0..=300)).changed();
             ui.end_row();
-            ui.label("Réessais du webhook au boot (s)");
-            changed |= ui.add(egui::DragValue::new(&mut o.webhook_retry_s).range(0..=600)).changed();
+            ui.label("Webhook à l'allumage : nombre d'essais max.")
+                .on_hover_text("Au boot, le réseau n'est pas toujours prêt. Au-delà de ce nombre d'essais, on abandonne.");
+            changed |= ui.add(egui::DragValue::new(&mut o.webhook_attempts).range(1..=100)).changed();
+            ui.end_row();
+            ui.label("Webhook : pause entre deux essais (s)");
+            changed |= ui.add(egui::DragValue::new(&mut o.webhook_retry_interval_s).range(0..=300)).changed();
             ui.end_row();
         });
         if changed {

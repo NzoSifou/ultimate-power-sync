@@ -46,8 +46,10 @@ pub struct Options {
     pub command_delay_ms: u64,
     /// Temps maximal pendant lequel on attend que les écrans soient détectés au boot.
     pub wait_monitors_s: u64,
-    /// Durée pendant laquelle on réessaie le webhook au démarrage (réseau pas encore prêt).
-    pub webhook_retry_s: u64,
+    /// Nombre maximal d'essais du webhook à l'allumage (réseau pas encore prêt au boot).
+    pub webhook_attempts: u32,
+    /// Pause entre deux essais du webhook (s).
+    pub webhook_retry_interval_s: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -83,7 +85,8 @@ impl Default for Options {
             handle_sleep: true,
             command_delay_ms: 100,
             wait_monitors_s: 30,
-            webhook_retry_s: 60,
+            webhook_attempts: 10,
+            webhook_retry_interval_s: 5,
         }
     }
 }

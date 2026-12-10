@@ -160,14 +160,18 @@ fn perform(action: Action, source: &'static str) {
     let t0 = Instant::now();
     let cfg = Config::load();
     let ha_cfg = cfg.home_assistant.clone();
-    let (per_try, retry) = match action {
-        // Au boot le réseau peut mettre du temps à arriver.
-        Action::On => (Duration::from_secs(3), Duration::from_secs(cfg.options.webhook_retry_s)),
-        // À l'arrêt / en veille, on ne doit pas traîner.
-        Action::Off if source == "suspend" => (Duration::from_millis(1500), Duration::ZERO),
-        Action::Off => (Duration::from_secs(3), Duration::from_secs(5)),
+    let (per_try, attempts, interval) = match action {
+        // Au boot le réseau peut mettre du temps à arriver : essais configurables.
+        Action::On => (
+            Duration::from_secs(3),
+            cfg.options.webhook_attempts,
+            Duration::from_secs(cfg.options.webhook_retry_interval_s),
+        ),
+        // À l'arrêt / en veille, on ne doit pas retarder Windows : 1 ou 2 essais rapides.
+        Action::Off if source == "suspend" => (Duration::from_millis(1500), 1, Duration::ZERO),
+        Action::Off => (Duration::from_secs(3), 2, Duration::from_millis(500)),
     };
-    let ha = std::thread::spawn(move || crate::ha::send(&ha_cfg, action, source, per_try, retry));
+    let ha = std::thread::spawn(move || crate::ha::send(&ha_cfg, action, source, per_try, attempts, interval));
 
     let timeout = match action {
         Action::On => Duration::from_secs(cfg.options.wait_monitors_s + 10),

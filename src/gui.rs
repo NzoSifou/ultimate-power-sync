@@ -112,7 +112,8 @@ impl App {
                 self.refresh_monitors();
             }
         });
-        ui.label("Valeurs VCP 0xD6 : 1 = allumé, 4 = veille (DPM off), 5 = extinction complète. Le mode compatibilité envoie 4 puis la valeur d'extinction.");
+        ui.label("Extinction (commande DDC/CI 0xD6) — Standard : 5. Compatibilité 1 : 4 puis 5. Compatibilité 2 : 4 seul, \
+pour les écrans où 4 suffit à éteindre et où 5 les bloque (il faut alors les débrancher).");
         ui.add_space(4.0);
 
         let ctx = ui.ctx().clone();
@@ -121,8 +122,8 @@ impl App {
         let mut test: Option<(MonitorConfig, Action)> = None;
         let mut changed = false;
 
-        egui::Grid::new("monitors").num_columns(8).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
-            for h in ["Écran", "Démarrage", "Arrêt", "Compatibilité", "Valeur ON", "Valeur OFF", "Test", ""] {
+        egui::Grid::new("monitors").num_columns(7).striped(true).spacing([12.0, 6.0]).show(ui, |ui| {
+            for h in ["Écran", "Allumer au démarrage", "Éteindre à l'arrêt", "Mode d'extinction", "Valeur ON", "Test", ""] {
                 ui.strong(h);
             }
             ui.end_row();
@@ -139,9 +140,18 @@ impl App {
                 });
                 changed |= ui.checkbox(&mut m.on_boot, "").changed();
                 changed |= ui.checkbox(&mut m.on_shutdown, "").changed();
-                changed |= ui.checkbox(&mut m.compat, "4 → 5").changed();
-                changed |= ui.add(egui::DragValue::new(&mut m.on_value).range(1..=5)).changed();
-                changed |= ui.add(egui::DragValue::new(&mut m.off_value).range(1..=5)).changed();
+                egui::ComboBox::from_id_salt(("off_mode", i))
+                    .selected_text(m.off_mode.label())
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for mode in crate::config::OffMode::ALL {
+                            changed |= ui.selectable_value(&mut m.off_mode, mode, mode.label()).changed();
+                        }
+                    });
+                changed |= ui
+                    .add(egui::DragValue::new(&mut m.on_value).range(1..=5))
+                    .on_hover_text("Valeur envoyée pour allumer (1 en standard).")
+                    .changed();
                 ui.add_enabled_ui(present, |ui| {
                     ui.horizontal(|ui| {
                         if ui.button("ON").clicked() {
@@ -237,17 +247,25 @@ impl App {
 
     fn options_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Options");
+        let uses_4_then_5 = self.cfg.monitors.iter().any(|m| m.off_mode == crate::config::OffMode::FourThenFive);
         let o = &mut self.cfg.options;
         let mut changed = ui
             .checkbox(&mut o.handle_sleep, "Réagir aussi à la veille / hibernation (nécessaire si le démarrage rapide est actif)")
             .changed();
         egui::Grid::new("opts").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-            ui.label("Délai entre deux commandes (ms)");
-            changed |= ui.add(egui::DragValue::new(&mut o.command_delay_ms).range(0..=2000)).changed();
-            ui.end_row();
-            ui.label("Attente max. des écrans au boot (s)")
-                .on_hover_text("Au démarrage, la carte graphique peut détecter les écrans quelques secondes après le lancement du service. \
-On réessaie toutes les 250 ms jusqu'à les trouver, au plus pendant cette durée. Dès que tous sont trouvés, on n'attend plus.");
+            if uses_4_then_5 {
+                ui.label("Mode « 4 puis 5 » : pause entre le 4 et le 5 (ms)").on_hover_text(
+                    "Temps d'attente entre l'envoi du 4 et l'envoi du 5 à un MÊME écran. \
+Les écrans différents sont toujours traités en même temps, sans pause entre eux.",
+                );
+                changed |= ui.add(egui::DragValue::new(&mut o.command_delay_ms).range(0..=2000)).changed();
+                ui.end_row();
+            }
+            ui.label("Au démarrage du PC : temps max. laissé à Windows pour détecter les écrans (s)")
+                .on_hover_text("Au démarrage, Windows peut mettre quelques secondes à détecter les écrans. \
+L'application les cherche en boucle et allume chacun dès qu'il apparaît. \
+Si un écran n'est toujours pas détecté au bout de ce temps, elle abandonne pour cet écran. \
+Ce n'est pas un délai ajouté : si les écrans sont détectés tout de suite, ils s'allument tout de suite.");
             changed |= ui.add(egui::DragValue::new(&mut o.wait_monitors_s).range(0..=300)).changed();
             ui.end_row();
             ui.label("Webhook à l'allumage : nombre d'essais max.")

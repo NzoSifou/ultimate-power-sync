@@ -45,8 +45,8 @@ ultimate-power-sync.exe --uninstall    désinstalle le service (admin)
 
 | Option | Rôle |
 |---|---|
-| Délai entre deux commandes (ms) | Pause entre le `4` et le `5` du mode compatibilité, pour un même écran. |
-| Attente max. des écrans au boot (s) | Au boot, les écrans peuvent apparaître après le lancement du service. On les cherche toutes les 250 ms, au plus pendant cette durée. Dès qu'ils sont tous trouvés, on n'attend plus. |
+| Mode « 4 puis 5 » : pause entre le 4 et le 5 (ms) | Pause entre le `4` et le `5` envoyés à un **même** écran. Visible seulement si un écran utilise ce mode. Les écrans différents sont toujours traités en même temps. |
+| Au démarrage du PC : temps max. laissé à Windows pour détecter les écrans (s) | Windows peut détecter les écrans quelques secondes après le lancement du service. L'application les cherche toutes les 250 ms et allume chacun dès qu'il apparaît ; passé ce temps, elle abandonne pour les écrans manquants. Ce n'est pas un délai ajouté. |
 | Webhook à l'allumage : nombre d'essais max. | Au-delà, on abandonne (HA éteint, réseau absent…). |
 | Webhook : pause entre deux essais (s) | Chaque essai a en plus un délai d'expiration de 3 s. |
 
@@ -62,7 +62,13 @@ La configuration est relue à chaque événement : une valeur enregistrée est p
 | 4 | Veille (DPM off) |
 | 5 | Extinction complète |
 
-Mode compatibilité : envoie `4` puis la valeur d'extinction (`5`), avec le délai configuré entre les deux.
+Mode d'extinction, par écran :
+
+| Mode | Envoi |
+|---|---|
+| Standard | `5` |
+| Compatibilité 1 | `4` puis `5` |
+| Compatibilité 2 | `4` seul — pour les écrans où `4` éteint déjà et où `5` les bloque (il faut alors les débrancher) |
 
 ## Home Assistant
 

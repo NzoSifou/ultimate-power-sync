@@ -188,8 +188,7 @@ pub fn enumerate() -> MonitorSet {
 fn sequence(mc: &crate::config::MonitorConfig, action: Action) -> Vec<u32> {
     match action {
         Action::On => vec![mc.on_value],
-        Action::Off if mc.compat && mc.off_value != 4 => vec![4, mc.off_value],
-        Action::Off => vec![mc.off_value],
+        Action::Off => mc.off_mode.values().to_vec(),
     }
 }
 

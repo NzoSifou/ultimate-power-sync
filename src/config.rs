@@ -42,7 +42,7 @@ pub struct HomeAssistant {
 pub struct Options {
     /// Réagir aussi à la mise en veille / reprise (et donc au « démarrage rapide »).
     pub handle_sleep: bool,
-    /// Délai entre deux commandes successives envoyées au même écran (mode compatibilité).
+    /// Pause entre le 4 et le 5 envoyés à un même écran (mode d'extinction « 4 puis 5 »).
     pub command_delay_ms: u64,
     /// Temps maximal pendant lequel on attend que les écrans soient détectés au boot.
     pub wait_monitors_s: u64,
@@ -61,12 +61,13 @@ pub struct MonitorConfig {
     pub name: String,
     pub on_boot: bool,
     pub on_shutdown: bool,
-    /// Envoie 4 puis la valeur d'extinction (nécessaire sur certains écrans).
-    pub compat: bool,
+    /// Comment éteindre l'écran.
+    pub off_mode: OffMode,
     /// Valeur VCP 0xD6 pour allumer (1 = On selon le standard MCCS).
     pub on_value: u32,
-    /// Valeur VCP 0xD6 pour éteindre (5 = extinction complète, 4 = DPM off).
-    pub off_value: u32,
+    /// Ancien réglage (case « compatibilité ») : lu pour migrer, jamais réécrit.
+    #[serde(skip_serializing, rename = "compat")]
+    pub legacy_compat: bool,
 }
 
 impl Default for HomeAssistant {
@@ -98,9 +99,9 @@ impl Default for MonitorConfig {
             name: String::new(),
             on_boot: true,
             on_shutdown: true,
-            compat: false,
+            off_mode: OffMode::Standard,
             on_value: 1,
-            off_value: 5,
+            legacy_compat: false,
         }
     }
 }
@@ -118,8 +119,17 @@ impl Default for Config {
 impl Config {
     pub fn load() -> Config {
         match std::fs::read_to_string(config_path()) {
-            Ok(s) => match toml::from_str(&s) {
-                Ok(c) => c,
+            Ok(s) => match toml::from_str::<Config>(&s) {
+                Ok(mut c) => {
+                    // Migration : ancienne case « compatibilité » -> mode « 4 puis 5 ».
+                    for m in &mut c.monitors {
+                        if m.legacy_compat && m.off_mode == OffMode::Standard {
+                            m.off_mode = OffMode::FourThenFive;
+                        }
+                        m.legacy_compat = false;
+                    }
+                    c
+                }
                 Err(e) => {
                     crate::log::log(&format!("Config invalide, valeurs par défaut utilisées : {e}"));
                     Config::default()
@@ -136,6 +146,39 @@ impl Config {
         let tmp = config_path().with_extension("toml.tmp");
         std::fs::write(&tmp, s).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, config_path()).map_err(|e| e.to_string())
+    }
+}
+
+/// Séquence envoyée (VCP 0xD6) pour éteindre un écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OffMode {
+    /// Standard : 5 (extinction complète).
+    #[default]
+    Standard,
+    /// Compatibilité 1 : 4 puis 5.
+    FourThenFive,
+    /// Compatibilité 2 : 4 seul (écrans pour lesquels 5 est dangereux).
+    FourOnly,
+}
+
+impl OffMode {
+    pub const ALL: [OffMode; 3] = [OffMode::Standard, OffMode::FourThenFive, OffMode::FourOnly];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            OffMode::Standard => "Standard : 5",
+            OffMode::FourThenFive => "Compatibilité 1 : 4 puis 5",
+            OffMode::FourOnly => "Compatibilité 2 : 4 seul",
+        }
+    }
+
+    pub fn values(self) -> &'static [u32] {
+        match self {
+            OffMode::Standard => &[5],
+            OffMode::FourThenFive => &[4, 5],
+            OffMode::FourOnly => &[4],
+        }
     }
 }
 

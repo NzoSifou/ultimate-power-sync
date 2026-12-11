@@ -665,14 +665,32 @@ impl App {
                 origin + vec2((d.rect[0] - x0) as f32 * scale, (d.rect[1] - y0) as f32 * scale),
                 vec2(d.rect[2] as f32 * scale, d.rect[3] as f32 * scale),
             );
-            // Écrans en mode dupliqué (même zone du bureau) : la zone est partagée.
+            // Écrans en mode dupliqué (même zone du bureau) : une tuile partagée en moitiés.
             let clones: Vec<&MonitorInfo> = present.iter().filter(|o| o.rect == d.rect).collect();
             if clones.len() > 1 {
-                let i = clones.iter().position(|o| o.id == d.id).unwrap_or(0) as f32;
-                let w = tr.width() / clones.len() as f32;
-                tr = Rect::from_min_size(pos2(tr.left() + i * w, tr.top()), vec2(w, tr.height()));
+                let group = tr.shrink(5.0);
+                let n = clones.len();
+                let i = clones.iter().position(|o| o.id == d.id).unwrap_or(0);
+                let hw = (group.width() - 3.0 * (n - 1) as f32) / n as f32;
+                let hr = Rect::from_min_size(pos2(group.left() + i as f32 * (hw + 3.0), group.top()), vec2(hw, group.height()));
+                // Les puces ne s'affichent que si elles tiennent dans toutes les moitiés.
+                let chips_ok = (0..n).all(|j| {
+                    let hj = Rect::from_min_size(pos2(group.left() + j as f32 * (hw + 3.0), group.top()), vec2(hw, group.height()));
+                    let mj = self.mon(&clones[j].id).cloned().unwrap_or_default();
+                    half_chip_layout(&p, hj, group, &mj).1
+                });
+                self.half_tile(ui, &p, hr, group, i, n, k, d, &m, time, chips_ok);
+                if i == n - 1 {
+                    // Pastille « lien » au centre du groupe
+                    let c = group.center();
+                    p.circle_filled(c, 16.0, Color32::from_rgb(0x1c, 0x20, 0x28));
+                    p.circle_stroke(c, 15.5, egui::Stroke::new(1.0, ui::white(0.2)));
+                    ui::text(&p, c, Align2::CENTER_CENTER, ic::LINK, ui::icon(16.0), Color32::from_rgb(0xdf, 0xe3, 0xe8));
+                }
+                continue;
             }
-            let tr = tr.shrink(5.0);
+            tr = tr.shrink(5.0);
+            let tr = tr;
             let resp = ui.interact(tr, uid(("tile", &d.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 self.sel = Some(d.id.clone());
@@ -767,6 +785,104 @@ impl App {
         }
     }
 
+    /// Moitié d'une tuile d'écrans dupliqués.
+    #[allow(clippy::too_many_arguments)]
+    fn half_tile(&mut self, ui: &mut Ui, p: &egui::Painter, hr: Rect, group: Rect, i: usize, n: usize, k: usize, d: &MonitorInfo, m: &MonitorConfig, time: f64, chips_ok: bool) {
+        let resp = ui.interact(hr, uid(("tile", &d.id)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() {
+            self.sel = Some(d.id.clone());
+        }
+        let selected = self.sel.as_deref() == Some(&d.id);
+        let state = self.states.get(&d.id).copied();
+        let on = state == Some(PowerState::On);
+        let (outer, inner) = (12u8, 4u8);
+        let radius = CornerRadius {
+            nw: if i == 0 { outer } else { inner },
+            sw: if i == 0 { outer } else { inner },
+            ne: if i == n - 1 { outer } else { inner },
+            se: if i == n - 1 { outer } else { inner },
+        };
+        if on {
+            // Dégradé dessiné sur un rectangle élargi vers l'intérieur puis découpé.
+            let mut big = hr;
+            if i > 0 {
+                big.min.x -= 12.0;
+            }
+            if i < n - 1 {
+                big.max.x += 12.0;
+            }
+            let o = pos2(group.left() + group.width() * 0.15, group.top());
+            let gw = group.width();
+            let gh = group.height();
+            ui::shaded_rounded(&p.with_clip_rect(hr), big, 12.0, |q| {
+                let t = (((q.x - o.x) / (gw * 1.3)).powi(2) + ((q.y - o.y) / gh).powi(2)).sqrt().min(1.0);
+                if t < 0.55 { ui::lerp_color(col::SCR1, col::SCR2, t / 0.55) } else { ui::lerp_color(col::SCR2, col::SCR3, (t - 0.55) / 0.45) }
+            });
+        } else {
+            let fill = if state == Some(PowerState::Standby) { Color32::from_rgb(0x0d, 0x0f, 0x13) } else { Color32::from_rgb(0x07, 0x08, 0x0a) };
+            p.rect_filled(hr, radius, fill);
+        }
+        let (sw, sc) = if selected { (2.0, col::BLUE) } else { (1.0, ui::white(0.14)) };
+        p.rect_stroke(hr, radius, egui::Stroke::new(sw, sc), egui::StrokeKind::Inside);
+
+        let tp = p.with_clip_rect(hr.shrink(1.0));
+        let fg = if on { Color32::WHITE } else { col::MUTED };
+        ui::text(&tp, pos2(hr.left() + 8.0, hr.top() + 6.0), Align2::LEFT_TOP, k + 1, ui::semibold(20.0), fg);
+        let (lc, glow) = match state {
+            Some(PowerState::On) => (col::ON, true),
+            Some(PowerState::Standby) => (col::AMBER, false),
+            Some(PowerState::Off) => (col::LED_OFF, false),
+            None => (col::GREY_DOT, false),
+        };
+        ui::dot(&tp, pos2(hr.right() - 11.5, hr.top() + 11.5), lc, glow);
+
+        let inner_w = hr.width() - 16.0;
+        let name_g = ui::galley(&tp, m.name.clone(), ui::semibold(11.0), fg, inner_w);
+        let name_h = name_g.size().y.min(28.0);
+        let bottom = hr.bottom() - 8.0;
+        let content_top = hr.top() + 6.0 + 24.0;
+        let link = Rect::from_center_size(group.center(), vec2(40.0, 40.0));
+        let (chip_rects, _, chips_h) = half_chip_layout(&tp, hr, group, m);
+        let show_chips = chips_ok;
+        let chips = [("Démarrage", m.on_boot), ("Arrêt", m.on_shutdown)];
+        let mut nb = bottom;
+        if show_chips {
+            for ((label, active), cr) in chips.iter().zip(&chip_rects) {
+                let mut cp = tp.clone();
+                if *active {
+                    cp.rect_filled(*cr, CornerRadius::same(5), ui::white(0.12));
+                } else {
+                    cp.multiply_opacity(0.55);
+                    ui::dashed_rect(&cp, *cr, ui::white(0.18));
+                }
+                ui::text(&cp, pos2(cr.left() + 4.0, cr.center().y), Align2::LEFT_CENTER, ic::POWER, ui::icon(8.5), fg);
+                ui::text(&cp, pos2(cr.left() + 15.0, cr.center().y), Align2::LEFT_CENTER, *label, ui::mono(9.5), fg);
+            }
+            nb = bottom - chips_h - 4.0;
+        }
+        if nb - name_h >= content_top - 4.0 {
+            // Le nom évite la pastille « lien » s'il est à sa hauteur.
+            let band = Rect::from_min_max(pos2(hr.left(), nb - name_h), pos2(hr.right(), nb));
+            let mut x0 = hr.left() + 8.0;
+            let mut clip = band.intersect(hr);
+            if band.y_range().intersects(link.y_range()) {
+                if i > 0 {
+                    x0 = x0.max(link.right() + 2.0);
+                }
+                if i < n - 1 {
+                    clip.max.x = clip.max.x.min(link.left() - 2.0);
+                }
+            }
+            clip.min.x = x0;
+            tp.with_clip_rect(clip).galley(pos2(x0, nb - name_h), name_g, fg);
+        }
+        if self.pending.contains(&d.id) {
+            p.rect_filled(hr, radius, ui::rgba(6, 8, 11, 0.6));
+            ui::spinner(p, hr.center(), 6.0, time);
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn detail(&mut self, ui: &mut Ui, r: Rect, present: &[MonitorInfo]) {
         let p = ui.painter().clone();
         ui::card(&p, r);
@@ -785,7 +901,19 @@ impl App {
 
             // En-tête
             let id_g = ui::galley(&p, m.id.clone(), ui::mono(10.5), col::DIM, w - 40.0);
-            let head_h = 20.0 + 16.0 + 8.0 + 26.0 + 4.0 + id_g.size().y + 16.0;
+            let dup_with: Vec<String> = present
+                .iter()
+                .find(|d| d.id == sel_id)
+                .map(|me| {
+                    present
+                        .iter()
+                        .filter(|o| o.id != me.id && o.rect == me.rect)
+                        .map(|o| self.mon(&o.id).map(|mm| mm.name.clone()).unwrap_or_else(|| o.name.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let dup_h = if dup_with.is_empty() { 0.0 } else { 32.0 };
+            let head_h = 20.0 + 16.0 + 8.0 + 26.0 + 4.0 + id_g.size().y + 16.0 + dup_h;
             let (hr, _) = ui.allocate_exact_size(vec2(w, head_h), Sense::hover());
             let row = hr.top() + 28.0;
             let label = match info {
@@ -809,7 +937,16 @@ impl App {
             let tr = ui::text(&p, pos2(hr.right() - 20.0, row), Align2::RIGHT_CENTER, st_txt, ui::regular(12.0), col::TEXT);
             ui::dot(&p, pos2(tr.left() - 10.5, row), lc, glow);
             ui::text(&p, pos2(x + 20.0, row + 14.0), Align2::LEFT_TOP, &m.name, ui::semibold(20.0), col::TEXT);
+            let id_h = id_g.size().y;
             p.galley(pos2(x + 20.0, row + 14.0 + 30.0), id_g, col::DIM);
+            if !dup_with.is_empty() {
+                let txt = format!("Affichage dupliqué avec {}", dup_with.join(", "));
+                let tw = ui::text_width(&p, &txt, ui::regular(12.0));
+                let pr = Rect::from_min_size(pos2(x + 20.0, row + 14.0 + 30.0 + id_h + 8.0), vec2((tw + 18.0 + 21.0).min(w - 40.0), 24.0));
+                p.rect_filled(pr, CornerRadius::same(8), ui::white(0.06));
+                ui::text(&p, pos2(pr.left() + 9.0, pr.center().y), Align2::LEFT_CENTER, ic::COPY, ui::icon(13.0), col::TEXT2);
+                ui::text(&p.with_clip_rect(pr), pos2(pr.left() + 30.0, pr.center().y), Align2::LEFT_CENTER, txt, ui::regular(12.0), col::TEXT2);
+            }
             ui::hline(&p, hr.left(), hr.right(), hr.bottom() - 1.0, ui::white(0.06));
 
             // Écran manquant
@@ -1462,6 +1599,33 @@ impl App {
 // ---------------------------------------------------------------------------
 // Petits composants de page
 // ---------------------------------------------------------------------------
+
+/// Position des petites puces d'une moitié de tuile dupliquée, et si elles tiennent
+/// (sans toucher le numéro, le nom ni la pastille « lien » centrale).
+fn half_chip_layout(p: &egui::Painter, hr: Rect, group: Rect, m: &MonitorConfig) -> (Vec<Rect>, bool, f32) {
+    let widths: Vec<f32> = ["Démarrage", "Arrêt"].iter().map(|l| ui::text_width(p, l, ui::mono(9.5)) + 20.0).collect();
+    let inner_w = hr.width() - 16.0;
+    let one_row = widths.iter().sum::<f32>() + 3.0 <= inner_w;
+    let chips_h = if one_row { 12.0 } else { 27.0 };
+    let bottom = hr.bottom() - 8.0;
+    let top = bottom - chips_h;
+    let mut rects = Vec::new();
+    let mut cx = hr.left() + 8.0;
+    for (j, cw) in widths.iter().enumerate() {
+        let cy = if one_row { top } else { top + j as f32 * 15.0 };
+        if !one_row {
+            cx = hr.left() + 8.0;
+        }
+        rects.push(Rect::from_min_size(pos2(cx, cy), vec2(*cw, 12.0)));
+        cx += cw + 3.0;
+    }
+    let name_h = ui::galley(p, m.name.clone(), ui::semibold(11.0), Color32::WHITE, inner_w).size().y.min(28.0);
+    let fits_w = widths.iter().all(|w| *w <= inner_w);
+    let fits_h = top - 4.0 - name_h >= hr.top() + 30.0;
+    let link = Rect::from_center_size(group.center(), vec2(32.0, 32.0)).expand(8.0);
+    let clear = !rects.iter().any(|r| r.intersects(link));
+    (rects, fits_w && fits_h && clear, chips_h)
+}
 
 fn section_label(ui: &mut Ui, w: f32, label: &str, pad_top: f32) {
     let (r, _) = ui.allocate_exact_size(vec2(w, pad_top + 14.0 + 8.0), Sense::hover());

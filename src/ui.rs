@@ -90,6 +90,7 @@ pub mod ic {
     pub const TREE: char = '\u{E8FD}';
     pub const ROCKET: char = '\u{F3B1}';
     pub const NO_DISPLAY: char = '\u{EA14}';
+    pub const LINK: char = '\u{E71B}';
 }
 
 // ---------------------------------------------------------------------------
